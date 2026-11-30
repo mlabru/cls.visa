@@ -86,10 +86,12 @@ def test_modelo():
     indicador = saude.modelo(inicio, ultimo, AGORA, agora=AGORA)
     assert (indicador.texto, indicador.nivel) == ('00Z', saude.OK)
     assert '(+15 h)' in indicador.detalhe
+    assert saude.modelo(AGORA - timedelta(hours=30), AGORA + timedelta(hours=30), None, agora=AGORA).nivel \
+        == saude.ATENCAO                                  # mais de 24 h (4 rodadas por dia)
     assert saude.modelo(AGORA - timedelta(hours=50), AGORA + timedelta(hours=10), None, agora=AGORA).nivel \
-        == saude.ATENCAO                                  # faltou uma rodada
+        == saude.CRITICO                                  # mais de 48 h
     vencido = saude.modelo(AGORA - timedelta(hours=70), AGORA - timedelta(hours=10), None, agora=AGORA)
-    assert (vencido.texto, vencido.nivel) == ('vencido', saude.CRITICO)
+    assert (vencido.texto, vencido.nivel) == ('indisponível', saude.CRITICO)
     assert saude.modelo(None, None, None).texto == 'sem rodada'
     assert saude.modelo(inicio, ultimo, None, erro='ilegível', agora=AGORA).nivel == saude.CRITICO
 

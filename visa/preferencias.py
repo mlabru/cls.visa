@@ -39,6 +39,7 @@ PADRAO = {
     'vento_horario': 'recente',
     'modelo_ligado': False,
     'modelo_campo': 'refletividade',  # chave de modelo.POR_CHAVE
+    'modelo_dominio': 1,             # 1 = d1 (~18 km), 2 = d2 (~5 km): camadas separadas
     'modelo_fl': 340,                # nível de voo dos campos por nível (os mesmos do vento)
     'modelo_opacidade': 0.7,
     'modelo_vento': False,           # vento em partículas no nível escolhido
@@ -88,4 +89,6 @@ def completar(prefs: dict) -> dict:
         prefs['modelo_fl'] = PADRAO['modelo_fl']
     if prefs['modelo_campo'] not in modelo.POR_CHAVE:
         prefs['modelo_campo'] = PADRAO['modelo_campo']
+    if prefs['modelo_dominio'] not in modelo.DOMINIOS:
+        prefs['modelo_dominio'] = PADRAO['modelo_dominio']
     return prefs

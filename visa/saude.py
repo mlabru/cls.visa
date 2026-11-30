@@ -277,7 +277,7 @@ def modelo(inicio: datetime | None, ultimo: datetime | None, mostrado: datetime 
         agora: o momento de referência (None = agora, UTC).
 
     Retorna:
-        O indicador; CRITICO também quando a previsão inteira já passou.
+        O indicador; CRITICO e 'indisponível' quando a previsão inteira já passou.
     """
     if erro:
         return Indicador('WRF', 'erro', CRITICO, erro)
@@ -288,7 +288,7 @@ def modelo(inicio: datetime | None, ultimo: datetime | None, mostrado: datetime 
     if mostrado:
         detalhe += f' · no mapa: {mostrado:%d/%m %H}Z (+{round((mostrado - inicio).total_seconds() / 3600)} h)'
     if ultimo is not None and ultimo < agora:
-        return Indicador('WRF', 'vencido', CRITICO, f'{detalhe} · a previsão acabou em {ultimo:%d/%m %H}Z')
+        return Indicador('WRF', 'indisponível', CRITICO, f'{detalhe} · a previsão acabou em {ultimo:%d/%m %H}Z')
     idade_s = _idade_s(inicio, agora)
     prazos = _Prazos(config.MODELO_IDADE_ALERTA_H * 3600, config.MODELO_IDADE_VELHO_H * 3600)
     return Indicador('WRF', f'{inicio:%H}Z', _nivel(idade_s, prazos), f'{detalhe} ({idade_curta(idade_s)})')

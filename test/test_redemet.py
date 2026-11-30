@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 
 import httpx
 import numpy as np
+import pytest
 
 import config
 import redemet
@@ -100,3 +101,12 @@ def test_consulta_sem_produto_devolve_dict_vazio(monkeypatch):
     monkeypatch.setattr(redemet, '_cliente', httpx.AsyncClient(transport=transporte))
     monkeypatch.setattr(redemet, '_cache_api', {})
     assert asyncio.run(redemet.satelite('realcada')) is None
+
+
+def test_limite_de_consultas_aparece_por_extenso(monkeypatch):
+    # Em 30/11 a chave estourou a cota (429) e a tela só dizia "(HTTPStatusError)"
+    transporte = httpx.MockTransport(lambda pedido: httpx.Response(429, json={'message': 'API rate limit exceeded'}))
+    monkeypatch.setattr(redemet, '_cliente', httpx.AsyncClient(transport=transporte))
+    monkeypatch.setattr(redemet, '_cache_api', {})
+    with pytest.raises(redemet.Indisponivel, match='limite de consultas da chave excedido'):
+        asyncio.run(redemet.raios_quadros())

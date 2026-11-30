@@ -97,7 +97,8 @@ class Legenda:
                 escolha['origem'], escolha['tipo'], escolha['validade'],
                 prefs['severo_estilo']['cor'], tuple(prefs['wifs'].items()), prefs['wifs_fl'],
                 prefs['vento_ligado'], prefs['vento_fl'], prefs['aerodromos_ligado'],
-                prefs['modelo_ligado'], prefs['modelo_campo'], prefs['modelo_fl'], prefs['modelo_vento'],
+                prefs['modelo_ligado'], prefs['modelo_campo'], prefs['modelo_dominio'], prefs['modelo_fl'],
+                prefs['modelo_vento'],
                 self.camadas.modelo.horario, self.camadas.modelo.rodada)
 
     def desenhar(self) -> None:
@@ -216,7 +217,7 @@ class Legenda:
         if not prefs['modelo_ligado']:
             return False
         campo = camada.campo()
-        partes = []
+        partes = [f"d{prefs['modelo_dominio']}"]
         if campo.por_nivel:
             partes.append(f"FL{prefs['modelo_fl']:03d}")
         if camada.rodada and camada.horario:
@@ -229,8 +230,8 @@ class Legenda:
             barra_cores(campo.paleta, campo.unidade)
         if campo.experimental:
             ui.label('experimental: limiares não validados').classes('legenda-texto text-amber')
-        if campo.chave == 'refletividade':
-            ui.label('simulada pelo modelo: não é o radar').classes('legenda-texto')
+        if campo.nota:
+            ui.label(campo.nota).classes('legenda-texto')
         if prefs['modelo_vento']:
             ui.label(f"vento em partículas · FL{prefs['modelo_fl']:03d} · valor sob o cursor").classes('legenda-texto')
         return True

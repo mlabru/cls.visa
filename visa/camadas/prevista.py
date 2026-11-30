@@ -341,7 +341,8 @@ class CamadaVento:
 class CamadaModelo:
     """Modelo WRF (arquivos netCDF locais): um campo por vez, como imagem, num horário previsto.
 
-    Sempre a rodada mais recente da pasta (procurada de novo a cada config.MODELO_PROCURA_S).
+    Sempre a rodada mais recente da pasta (procurada de novo a cada config.MODELO_PROCURA_S),
+    no domínio escolhido (d1 ou d2: camadas separadas, cada um com os seus horários).
     O horário não segue a linha do tempo da tela, que anima a observação no passado em passos
     de 10 min: é previsão, de hora em hora, escolhida no painel. Ao ligar, o mais perto de agora.
     """
@@ -364,6 +365,16 @@ class CamadaModelo:
     def campo(self) -> modelo.Campo:
         """O campo escolhido no painel."""
         return modelo.POR_CHAVE[self.prefs['modelo_campo']]
+
+    def dominio(self) -> int:
+        """O domínio escolhido no painel (1 = d1, 2 = d2)."""
+        return self.prefs['modelo_dominio']
+
+    async def mudar_dominio(self) -> None:
+        """O seletor de domínio mudou: relê os horários do domínio e redesenha."""
+        if self.prefs['modelo_ligado']:
+            await self._procurar_rodada(forcar=True)
+            await self.desenhar()
 
     def opcoes_horario(self) -> dict[str, str]:
         """Os horários previstos da rodada para o seletor: ISO -> '24/11 18Z (+42 h)'."""
@@ -388,18 +399,21 @@ class CamadaModelo:
         if self.prefs['modelo_ligado'] and await self._procurar_rodada():
             await self.desenhar()
 
-    async def _procurar_rodada(self) -> bool:
-        """Lê a rodada mais recente da pasta e os seus horários (numa thread: lê o disco).
+    async def _procurar_rodada(self, forcar: bool = False) -> bool:
+        """Lê a rodada mais recente da pasta e os horários do domínio (numa thread: lê o disco).
+
+        Parâmetros:
+            forcar: relê os horários mesmo com a mesma rodada (o domínio mudou).
 
         Retorna:
-            True se a rodada mudou.
+            True se a rodada mudou (ou `forcar`).
         """
         try:
             rodadas = await asyncio.to_thread(modelo.listar_rodadas)
             nova = rodadas[0] if rodadas else None
-            if nova == self.rodada:
+            if nova == self.rodada and not forcar:
                 return False
-            horarios = await asyncio.to_thread(modelo.horarios_da_rodada, nova) if nova else ()
+            horarios = await asyncio.to_thread(modelo.horarios_da_rodada, nova, self.dominio()) if nova else ()
             self.erro = ''
         except modelo.Indisponivel as erro:
             nova, horarios = None, ()
@@ -432,10 +446,10 @@ class CamadaModelo:
             return
         campo = self.campo()
         nivel_hpa = modelo.nivel_do_fl(prefs['modelo_fl']) if campo.por_nivel else None
-        rodada, horario = self.rodada, self.horario
+        rodada, horario, dominio = self.rodada, self.horario, self.dominio()
         try:
-            await asyncio.to_thread(modelo.imagem, rodada, campo, horario, nivel_hpa)
-            limites = modelo.limites_da_rodada(rodada)
+            await asyncio.to_thread(modelo.imagem, rodada, campo, horario, nivel_hpa, dominio)
+            limites = modelo.limites_da_rodada(rodada, dominio)
             self.erro = ''
         except modelo.Indisponivel as erro:
             if self._pedido.vale(pedido):
@@ -445,7 +459,7 @@ class CamadaModelo:
             return
         if not self._pedido.vale(pedido) or not prefs['modelo_ligado']:
             return
-        url = modelo.url_imagem(rodada, campo, horario, prefs['modelo_fl'])
+        url = modelo.url_imagem(rodada, campo, horario, prefs['modelo_fl'], dominio)
         if self.camada:   # troca a imagem sem tirar a camada (não pisca)
             self.camada.run_method('setUrl', url)
             self.camada.run_method('setBounds', limites)
@@ -457,7 +471,7 @@ class CamadaModelo:
         self._informar()
 
     async def desenhar_vento(self) -> None:
-        """Vento em partículas no nível e horário escolhidos (o d1, numa grade de 0,25°).
+        """Vento em partículas no nível, horário e domínio escolhidos (numa grade de 0,25°).
 
         Troca os dados da camada existente (`setData`) em vez de recriá-la: as partículas
         continuam de onde estavam e o mapa não pisca.
@@ -471,7 +485,7 @@ class CamadaModelo:
             return
         try:
             dados = await asyncio.to_thread(modelo.vento_velocity, self.rodada, self.horario,
-                                            modelo.nivel_do_fl(prefs['modelo_fl']))
+                                            modelo.nivel_do_fl(prefs['modelo_fl']), self.dominio())
             self.erro_vento = ''
         except modelo.Indisponivel as erro:
             if self._pedido_vento.vale(pedido):

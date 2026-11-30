@@ -108,10 +108,17 @@ MODELO_CACHE_IMAGENS = 150      # imagens prontas em memória (uma rodada tem 61
 MODELO_VENTO_PASSO = 0.25        # graus: grade do vento em partículas (~100 KB por horário)
 MODELO_CACHE_VENTOS = 30         # ventos prontos em memória (horários × níveis)
 MODELO_PROCURA_S = 600          # de quanto em quanto tempo a camada procura uma rodada nova na pasta
-# Idade da rodada (desde o início): uma rodada por dia, que chega ~14 h depois do início. A
-# normal fica entre ~14 h e ~38 h; passar de 40 h é uma rodada que faltou; de 64 h, duas.
-MODELO_IDADE_ALERTA_H = 40
-MODELO_IDADE_VELHO_H = 64
+# Idade da rodada (desde o início). São 4 rodadas por dia (00, 06, 12 e 18Z), e o tempo até
+# terminar varia. Limites do meteorologista (2026-11-30): verde até 24 h, amarelo até 48 h,
+# vermelho depois; quando o último horário previsto já passou, "indisponível".
+MODELO_IDADE_ALERTA_H = 24
+MODELO_IDADE_VELHO_H = 48
+# Cópia automática das rodadas (sincroniza_wrf.py): o diretório onde o ICEA publica os netCDF,
+# por SSH (ex.: usuario@servidor:/caminho/dos/netcdf/). Vazio = sem cópia automática.
+WRF_ORIGEM = os.environ.get('VISA_WRF_ORIGEM', '')
+WRF_MANTER = int(os.environ.get('VISA_WRF_MANTER', '2'))   # rodadas guardadas (~6,5 GB cada)
+WRF_ESPERA_S = 60               # entre as duas listagens: arquivo que mudou ainda está sendo gravado
+WRF_COPIA_TEMPO_S = 3 * 3600    # tempo máximo de uma cópia (6,5 GB numa rede lenta)
 
 # --- Espaço aéreo (GeoServer público do DECEA / AISWEB) ------------------------
 # Este servidor fica atrás do Cloudflare, que bloqueia pedidos feitos por programas.

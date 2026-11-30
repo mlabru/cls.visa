@@ -351,7 +351,7 @@ def _modelo(resultado: Resultado, rodada: modelo.Rodada | None, horario: datetim
                 resultado.perfil_erro = 'nenhuma rodada do modelo na pasta'
                 return
             rodada = rodadas[0]
-        horarios = modelo.horarios_da_rodada(rodada)
+        horarios = modelo.horarios_da_rodada(rodada)          # os do d1: o perfil usa o d2 onde ele tem o horário
         if horario not in horarios:
             horario = modelo.horario_mais_proximo(horarios, datetime.now(UTC))
         if horario is None:

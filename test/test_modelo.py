@@ -45,14 +45,19 @@ def test_grade_indice():
     assert grade.indice(-10, -45) is None
 
 
-def test_compor_encaixa_o_dominio_interno(rodada):
-    rodadas = modelo.listar_rodadas(rodada)
-    valores, grade = modelo.campo_da_rodada(rodadas[0], modelo.POR_CHAVE['refletividade'], INICIO)
-    assert grade.passo_lon == pytest.approx(0.1)                          # resolução do d2
-    assert np.allclose(grade.limites(), modelo.limites_da_rodada(rodadas[0]))        # área do d1
-    assert modelo.valor_no_ponto(valores, grade, -25, -45) == 50          # dentro do d2
-    assert modelo.valor_no_ponto(valores, grade, -28, -48) == 10          # só no d1
-    assert modelo.valor_no_ponto(valores, grade, 0, 0) is None
+def test_dominios_sao_camadas_separadas(rodada):
+    rodada_ = modelo.listar_rodadas(rodada)[0]
+    assert rodada_.dominios() == (1, 2)
+    refletividade = modelo.POR_CHAVE['refletividade']
+    d1, grade_d1 = modelo.campo_do_dominio(rodada_, refletividade, INICIO, dominio=1)
+    d2, grade_d2 = modelo.campo_do_dominio(rodada_, refletividade, INICIO, dominio=2)
+    assert (grade_d1.passo_lon, grade_d2.passo_lon) == (pytest.approx(0.5), pytest.approx(0.1))
+    assert np.allclose(grade_d2.limites(), modelo.limites_da_rodada(rodada_, 2))
+    assert modelo.valor_no_ponto(d1, grade_d1, -25, -45) == 10            # o d1 não recebe o d2 por cima
+    assert modelo.valor_no_ponto(d2, grade_d2, -25, -45) == 50
+    assert modelo.valor_no_ponto(d2, grade_d2, -28, -48) is None          # fora do d2
+    with pytest.raises(modelo.Indisponivel, match='domínio d3'):
+        rodada_.arquivo(3)
 
 
 def test_chuva_da_ultima_hora(rodada):
@@ -88,8 +93,11 @@ def test_rota_devolve_png(rodada):
     assert (status, tipo) == (200, 'image/png')
     imagem = Image.open(io.BytesIO(conteudo))
     assert imagem.mode == 'P' and imagem.info['transparency'] == 0
-    assert imagem.width == 100                                            # 10° de d1 no passo de 0,1° do d2
-    assert set(np.unique(np.asarray(imagem))) == {0, 7}                   # d1 (11 dBZ) transparente; d2 51 dBZ
+    assert imagem.width == 20 and set(np.unique(np.asarray(imagem))) == {0}   # d1: 10° em 0,5°; 11 dBZ transparente
+    imagem = Image.open(io.BytesIO(modelo.buscar_imagem('2026112300', 'refletividade', '2026112301',
+                                                        pasta=rodada, dominio=2)[1]))
+    assert imagem.width == 20 and set(np.unique(np.asarray(imagem))) == {7}   # d2: 2° em 0,1°; 51 dBZ
+    assert modelo.buscar_imagem('2026112300', 'refletividade', '2026112301', pasta=rodada, dominio=3)[0] == 404
 
     assert modelo.buscar_imagem('2026112300', 'nada', '2026112301', pasta=rodada)[0] == 404
     assert modelo.buscar_imagem('2026112300', 'refletividade', '23/11', pasta=rodada)[0] == 400
@@ -114,8 +122,8 @@ def test_textos_e_escolhas_para_a_tela(rodada):
     assert modelo.horario_mais_proximo((), INICIO) is None
     assert modelo.rotulo_horario(datetime(2026, 11, 24, 18, tzinfo=UTC), INICIO) == '24/11 18Z (+42 h)'
     assert modelo.nivel_do_fl(340) == 250
-    assert modelo.url_imagem(rodada_, modelo.POR_CHAVE['vento'], horarios[1], 340) == \
-        '/modelo/imagem?r=2026112300&c=vento&h=2026112301&n=250'
+    assert modelo.url_imagem(rodada_, modelo.POR_CHAVE['vento'], horarios[1], 340, 2) == \
+        '/modelo/imagem?r=2026112300&d=2&c=vento&h=2026112301&n=250'
     assert modelo.url_imagem(rodada_, modelo.POR_CHAVE['cape'], horarios[1], 340).endswith('h=2026112301')
 
 
@@ -152,11 +160,15 @@ def test_perfil_pelo_dominio_mais_fino(rodada):
         modelo.perfil(rodada_, datetime(2026, 12, 1, tzinfo=UTC), -25, -45)
 
 
-def test_isoterma_zero():
+def test_isotermas():
     niveis = (_nivel(1000, 10), _nivel(850, 2), _nivel(700, -6), _nivel(500, -20))
-    hpa = modelo.isoterma_zero(niveis)
-    assert hpa == pytest.approx(850 * (700 / 850) ** 0.25)                   # 2 °C de 8: 1/4 do caminho em ln(p)
-    assert modelo.texto_isoterma(niveis).startswith('~FL0')
+    hpa, altitude = modelo.isoterma(niveis)
+    assert hpa == pytest.approx(850 * (700 / 850) ** 0.25) and altitude is None   # 2 °C de 8: 1/4 do caminho em ln(p)
+    assert modelo.texto_isoterma(niveis).startswith('FL0')
+    assert modelo.isoterma(niveis, -10)[0] == pytest.approx(700 * (500 / 700) ** (4 / 14))   # −10: 4 °C de 14
+    com_altitude = tuple(dataclasses.replace(nivel, altitude_m=1000.0 * indice) for indice, nivel in enumerate(niveis))
+    assert modelo.isoterma(com_altitude)[1] == pytest.approx(1250)                 # 1/4 entre 1000 e 2000 m
+    assert modelo.texto_isoterma(com_altitude).endswith('altitude 1\u202f250 m')
     assert modelo.texto_isoterma((_nivel(850, -2), _nivel(700, -8))).startswith('abaixo do primeiro nível')
     assert modelo.texto_isoterma((_nivel(850, 5), _nivel(700, 1))) == 'acima de todos os níveis'
     assert modelo.texto_isoterma(()) == 'sem níveis'
@@ -215,19 +227,45 @@ def test_agua_super_resfriada_e_categoria():
 
 def test_indices_no_mapa(rodada):
     rodada_ = modelo.listar_rodadas(rodada)[0]
-    turbulencia = modelo.POR_CHAVE['turbulencia']
-    valores, grade = modelo.campo_da_rodada(rodada_, turbulencia, INICIO, 250)
-    assert grade.passo_lon == pytest.approx(0.5)                             # só o d1, sem o d2
-    assert np.allclose(valores, 0)                                           # vento uniforme: sem turbulência
-    with pytest.raises(modelo.Indisponivel, match='FL180'):
-        modelo.campo_da_rodada(rodada_, turbulencia, INICIO, 850)
-    gelo, _ = modelo.campo_da_rodada(rodada_, modelo.POR_CHAVE['gelo'], INICIO, 500)
+    ceu_claro, convectiva = modelo.POR_CHAVE['turbulencia'], modelo.POR_CHAVE['turbulencia_conv']
+    # d1: 10 dBZ simulados, sem convecção; d2: 50 dBZ, tudo convectivo
+    assert np.allclose(modelo.campo_do_dominio(rodada_, ceu_claro, INICIO, 250, 1)[0], 0)   # vento uniforme
+    assert np.isnan(modelo.campo_do_dominio(rodada_, convectiva, INICIO, 250, 1)[0]).all()
+    assert np.isnan(modelo.campo_do_dominio(rodada_, ceu_claro, INICIO, 250, 2)[0]).all()
+    assert np.allclose(modelo.campo_do_dominio(rodada_, convectiva, INICIO, 250, 2)[0], 0)
+    with pytest.raises(modelo.Indisponivel, match='FL240, FL340, FL390 e FL450'):
+        modelo.campo_do_dominio(rodada_, ceu_claro, INICIO, 500)
+    gelo, _ = modelo.campo_do_dominio(rodada_, modelo.POR_CHAVE['gelo'], INICIO, 500)
     assert np.allclose(gelo, 0.3)                                            # −20 °C com 0,3 g/kg
+    chuva, _ = modelo.campo_do_dominio(rodada_, modelo.POR_CHAVE['chuva_congelante'], INICIO, 500)
+    assert np.allclose(chuva, 0.2)
+
+
+def test_separar_conveccao_e_chuva_congelante():
+    ti1 = np.array([5.0, 9.0, 13.0])
+    refletividade = np.array([10.0, 30.0, np.nan])
+    assert np.allclose(modelo.separar_conveccao(ti1, refletividade, False), [5, np.nan, 13], equal_nan=True)
+    assert np.allclose(modelo.separar_conveccao(ti1, refletividade, True), [np.nan, 9, np.nan], equal_nan=True)
+    assert np.allclose(modelo.chuva_super_resfriada(np.array([2.0, 0.0, -30.0]), np.full(3, 1e-4)),
+                       [np.nan, 0.1, 0.1], equal_nan=True)
+
+
+def test_campos_de_superficie(rodada):
+    rodada_ = modelo.listar_rodadas(rodada)[0]
+    caminho = rodada_.arquivo(1)
+    assert np.allclose(modelo.ler_campo(caminho, modelo.POR_CHAVE['temperatura_2m'], INICIO), 27)   # 300,15 K
+    assert np.allclose(modelo.ler_campo(caminho, modelo.POR_CHAVE['nuvens_baixas'], INICIO), 50)    # 0,5 → %
+    assert np.allclose(modelo.ler_campo(caminho, modelo.POR_CHAVE['onda_longa'], INICIO), 150)
+    sem_teto = dataclasses.replace(modelo.POR_CHAVE['onda_longa'], teto=100)
+    assert np.isnan(modelo.ler_campo(caminho, sem_teto, INICIO)).all()     # acima do teto: transparente
 
 
 def test_perfil_com_turbulencia_e_gelo(rodada):
     rodada_ = modelo.listar_rodadas(rodada)[0]
-    niveis = {nivel.hpa: nivel for nivel in modelo.perfil(rodada_, INICIO, -25, -45).niveis}
-    assert niveis[850].turbulencia is None and niveis[1000].turbulencia is None   # abaixo de 500 hPa
-    assert niveis[500].turbulencia == pytest.approx(0) and niveis[250].turbulencia == pytest.approx(0)
-    assert niveis[500].gelo == pytest.approx(0.3)
+    perfil = modelo.perfil(rodada_, INICIO, -25, -45)
+    assert perfil.dominio == 2 and perfil.em_conveccao                            # 50 dBZ simulados no d2
+    niveis = {nivel.hpa: nivel for nivel in perfil.niveis}
+    assert [hpa for hpa, nivel in niveis.items() if nivel.turbulencia is not None] == [250]   # só os níveis da equipe
+    assert niveis[250].turbulencia == pytest.approx(0)
+    assert niveis[500].gelo == pytest.approx(0.3) and niveis[500].chuva_congelante == pytest.approx(0.2)
+    assert niveis[500].altitude_m == pytest.approx(3000)                         # geopotencial: 1 km por nível

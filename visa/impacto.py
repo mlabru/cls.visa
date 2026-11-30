@@ -43,6 +43,9 @@ log = logging.getLogger(__name__)
 
 PRODUTO_RADAR = 'maxcappi'
 RAIO_AERODROMO_KM = 10
+# dBZ dos três níveis (atenção, médio, alto). O meteorologista pediu começar em 35 (2026-11-30;
+# antes 20/35/45): abaixo disso é chuva comum, sem impacto para o tráfego.
+DBZ_ATENCAO, DBZ_MEDIO, DBZ_ALTO = 35, 40, 45
 ECO_FORTE_DBZ = 40           # aeronave em eco igual ou acima disto entra em alerta
 SEM_ECO_PERTO_DO_RADAR_KM = 2   # a própria antena
 # Eco de solo não se move: pixel com eco em quase todos os quadros das últimas ~3 h é descartado.
@@ -158,18 +161,18 @@ def classificar_aerodromo(dbz: int | None, raios: sonda.RaiosPerto, status: str)
         motivos.append(f'raios a {distancia_km:.0f} km (célula ativa há {minutos_ativa} min)')
     if novas:
         motivos.append(f'{novas} célula(s) nova(s) até {sonda.RAIO_CELULAS_NOVAS_KM} km')
-    if dbz is not None and dbz >= 20:
+    if dbz is not None and dbz >= DBZ_ATENCAO:
         motivos.append(f'{dbz} dBZ a até {RAIO_AERODROMO_KM} km')
     if cor_metar in STATUS_METAR:
         motivos.append(STATUS_METAR[cor_metar])
     if aviso:
         motivos.append('aviso de aeródromo em vigor')
 
-    if contagem[10] or dbz_ou_zero >= 45 or cor_metar == 'r':
+    if contagem[10] or dbz_ou_zero >= DBZ_ALTO or cor_metar == 'r':
         nivel = ALTO
-    elif contagem[20] or novas or dbz_ou_zero >= 35 or cor_metar == 'y' or aviso:
+    elif contagem[20] or novas or dbz_ou_zero >= DBZ_MEDIO or cor_metar == 'y' or aviso:
         nivel = MEDIO
-    elif contagem[50] or dbz_ou_zero >= 20:
+    elif contagem[50] or dbz_ou_zero >= DBZ_ATENCAO:
         nivel = BAIXO
     else:
         return None, [], 0
@@ -195,14 +198,14 @@ def classificar_tma(dbz: int | None, celulas: int, novas: int) -> tuple[str | No
         if novas:
             texto += f' ({novas} nova(s))'
         motivos.append(texto)
-    if dbz is not None and dbz >= 20:
+    if dbz is not None and dbz >= DBZ_ATENCAO:
         motivos.append(f'máximo de {dbz} dBZ')
 
-    if celulas >= 5 or dbz_ou_zero >= 45:
+    if celulas >= 5 or dbz_ou_zero >= DBZ_ALTO:
         nivel = ALTO
-    elif celulas or dbz_ou_zero >= 35:
+    elif celulas or dbz_ou_zero >= DBZ_MEDIO:
         nivel = MEDIO
-    elif dbz_ou_zero >= 20:
+    elif dbz_ou_zero >= DBZ_ATENCAO:
         nivel = BAIXO
     else:
         return None, [], 0
@@ -1047,7 +1050,13 @@ async def atualizar() -> None:
     erros: list[str] = []
     quadros_radar = await _buscar_quadros(previsao.RADAR, lambda: redemet.radar_quadros(PRODUTO_RADAR), erros)
     quadros_raios = await _buscar_quadros(previsao.RAIOS, redemet.raios_quadros, erros)
-    situacao.erro = '; '.join(erros)    # a API respondeu: o aviso some já, mesmo sem quadro novo
+    erro = '; '.join(erros)
+    if erro != situacao.erro:            # no log só quando muda: senão, uma linha por minuto
+        if erro:
+            log.warning('impacto: %s', erro)
+        else:
+            log.info('impacto: fontes de volta')
+    situacao.erro = erro                 # a API respondeu: o aviso some já, mesmo sem quadro novo
     if len(erros) == 2:
         return
     if not aerodromos.situacao.aerodromos:

@@ -13,17 +13,18 @@ def _raios(c10=0, c20=0, c50=0, novas=0, perto=None):
 
 
 def test_niveis_do_aerodromo():
-    nivel, motivos, _ = impacto.classificar_aerodromo(30, _raios(1, 2, 3, 1, (4.2, 6)), 'g')
+    nivel, motivos, _ = impacto.classificar_aerodromo(37, _raios(1, 2, 3, 1, (4.2, 6)), 'g')
     assert nivel == impacto.ALTO
-    assert motivos == ['raios a 4 km (célula ativa há 6 min)', '1 célula(s) nova(s) até 20 km', '30 dBZ a até 10 km']
+    assert motivos == ['raios a 4 km (célula ativa há 6 min)', '1 célula(s) nova(s) até 20 km', '37 dBZ a até 10 km']
+    assert impacto.classificar_aerodromo(30, _raios(), 'g') == (None, [], 0)                # abaixo de 35: sem impacto
     assert impacto.classificar_aerodromo(46, _raios(), 'g')[0] == impacto.ALTO
     assert impacto.classificar_aerodromo(None, _raios(), 'r')[0] == impacto.ALTO            # METAR restrição
     assert impacto.classificar_aerodromo(None, _raios(0, 1, 1, 0, (15, 3)), 'g')[0] == impacto.MEDIO
-    assert impacto.classificar_aerodromo(36, _raios(), 'g')[0] == impacto.MEDIO
+    assert impacto.classificar_aerodromo(41, _raios(), 'g')[0] == impacto.MEDIO
     nivel, motivos, _ = impacto.classificar_aerodromo(None, _raios(), 'gw')
     assert nivel == impacto.MEDIO and motivos == ['aviso de aeródromo em vigor']
     assert impacto.classificar_aerodromo(None, _raios(0, 0, 2, 0, (40, 30)), 'g')[0] == impacto.BAIXO
-    assert impacto.classificar_aerodromo(22, _raios(), 'g')[0] == impacto.BAIXO
+    assert impacto.classificar_aerodromo(36, _raios(), 'g')[0] == impacto.BAIXO
     assert impacto.classificar_aerodromo(None, _raios(), 'g')[0] is None
     assert impacto.classificar_aerodromo(None, _raios(), 'cinza')[0] is None                # sem METAR
 
@@ -31,8 +32,9 @@ def test_niveis_do_aerodromo():
 def test_niveis_da_tma_e_ordem():
     assert impacto.classificar_tma(30, 5, 1)[0] == impacto.ALTO
     assert impacto.classificar_tma(None, 1, 0)[1] == ['1 célula(s) com raios']
-    assert impacto.classificar_tma(38, 0, 0)[0] == impacto.MEDIO
-    assert impacto.classificar_tma(25, 0, 0)[0] == impacto.BAIXO
+    assert impacto.classificar_tma(42, 0, 0)[0] == impacto.MEDIO
+    assert impacto.classificar_tma(38, 0, 0)[0] == impacto.BAIXO
+    assert impacto.classificar_tma(25, 0, 0)[0] is None
     assert impacto.classificar_tma(None, 0, 0)[0] is None
     a = impacto.Impacto('aerodromo', 'SBAA', '', 0, 0, impacto.MEDIO, (), 50)
     b = impacto.Impacto('aerodromo', 'SBBB', '', 0, 0, impacto.ALTO, (), 10)

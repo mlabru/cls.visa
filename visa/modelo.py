@@ -17,8 +17,9 @@ O que este módulo garante:
     imagem sem reprojeção.  O arquivo não diz a projeção; se um dia vier em
     outra, `grade_das_coordenadas` recusa em vez de desenhar torto;
 
-  - **um campo só por imagem:** o d2 é encaixado dentro do d1 (`compor`), na
-    resolução do d2;
+  - **um domínio por imagem:** o d1 e o d2 são camadas diferentes (escolha do
+    meteorologista, 2026-11-30): cada um com a sua resolução e os seus limiares
+    de leitura; a sonda usa o d2 onde ele existe;
 
   - **as datas certas:** a referência do arquivo é "hours since 1-1-1", no
     calendário misto (juliano/gregoriano).  Com o `datetime` do Python
@@ -29,8 +30,8 @@ O que este módulo garante:
     duas threads ao mesmo tempo.  Cada leitura abre o arquivo, lê um campo
     2D (10–150 ms) e fecha, dentro de `_LEITURA`.
 
-É previsão, não observação: a refletividade daqui é simulada pelo modelo e
-tem legenda própria.  Não alimenta o painel de impacto nem o FAB.ia.
+É previsão, não observação: a refletividade daqui é simulada pelo modelo (com
+as cores do radar, para comparar) e não alimenta o painel de impacto nem o FAB.ia.
 
 Quem usa: a rota /modelo/imagem (main.py), a camada `CamadaModelo`
 (camadas/prevista.py), o painel, a legenda e a barra de saúde (tela/), e a
@@ -54,6 +55,7 @@ from PIL import Image
 import cache
 import config
 import geo
+import radar
 import vento
 
 log = logging.getLogger(__name__)
@@ -85,6 +87,30 @@ class Rodada:
     nome: str
     inicio: datetime
     arquivos: tuple[Path, ...]
+
+    def dominios(self) -> tuple[int, ...]:
+        """Os números dos domínios presentes (1 = d1, 2 = d2...), em ordem."""
+        return tuple(numero_do_dominio(caminho) for caminho in self.arquivos)
+
+    def arquivo(self, dominio: int) -> Path:
+        """O arquivo do domínio (1 = d1, 2 = d2...).
+
+        Exceções:
+            Indisponivel: a rodada não tem esse domínio.
+        """
+        for caminho in self.arquivos:
+            if numero_do_dominio(caminho) == dominio:
+                return caminho
+        raise Indisponivel(f'Modelo: a rodada {self.nome} não tem o domínio d{dominio}')
+
+
+# Os domínios que a tela oferece (número -> nome no painel). Camadas separadas, não compostas.
+DOMINIOS = {1: 'd1 · ~18 km (Sul, Sudeste e Centro-Oeste)', 2: 'd2 · ~5 km (SP, PR, RJ e sul de MG)'}
+
+
+def numero_do_dominio(caminho: Path) -> int:
+    """O número do domínio no nome do arquivo (wrfd2_... → 2)."""
+    return int(_PADRAO.match(caminho.name).group(1))
 
 
 def listar_rodadas(pasta: Path | None = None) -> list[Rodada]:
@@ -294,7 +320,10 @@ class Campo:
         rotulos: nome de cada faixa da paleta (ex.: leve, moderada, forte); vazio = a legenda
             mostra os números.
         experimental: índice com limiares ainda não validados (a tela avisa).
-        so_externo: calculado só no domínio externo (d1), sem encaixar o d2.
+        deslocamento: somado depois de `fator` (ex.: K → °C).
+        teto: valores iguais ou acima disto ficam transparentes (None = nenhum); a paleta
+            fica abaixo dele (ex.: radiação de onda longa: só as nuvens, que emitem menos).
+        nota: uma linha a mais na legenda (vazio = nenhuma).
     """
     chave: str
     titulo: str
@@ -305,45 +334,77 @@ class Campo:
     fator: float = 1.0
     rotulos: tuple[str, ...] = ()
     experimental: bool = False
-    so_externo: bool = False
+    deslocamento: float = 0.0
+    teto: float | None = None
+    nota: str = ''
 
+
+_TONS_TEMPERATURA = (
+    (-90, '#2d004b'), (-60, '#3f007d'), (-50, '#54278f'), (-45, '#6a51a3'), (-40, '#807dba'),
+    (-35, '#9e9ac8'), (-30, '#08306b'),
+    (-25, '#08519c'), (-20, '#2171b5'), (-15, '#4292c6'), (-10, '#6baed6'), (-5, '#9ecae1'),
+    (0, '#fee391'), (5, '#fec44f'), (10, '#fe9929'), (15, '#ec7014'), (20, '#cc4c02'),
+    (25, '#993404'), (30, '#662506'))
+_TONS_NUVEM = ((20, '#525252'), (40, '#737373'), (60, '#969696'), (80, '#bdbdbd'), (95, '#f0f0f0'))
+_NIVEIS_RISCO = ('leve', 'moderada', 'forte')
 
 CAMPOS = [
-    # Cores diferentes das do radar de propósito: é refletividade simulada, não observada.
-    Campo('refletividade', 'Refletividade máxima simulada', 'dBZ', 'max_dbz', False, (
-        (20, '#7fcdbb'), (25, '#41b6c4'), (30, '#1d91c0'), (35, '#225ea8'), (40, '#fed976'),
-        (45, '#feb24c'), (50, '#fd8d3c'), (55, '#f03b20'), (60, '#bd0026'), (65, '#7a0177'))),
+    # As cores do radar (radar.LEGENDA), para comparar com o observado (pedido do meteorologista,
+    # 2026-11-30: cores diferentes atrapalhavam). A legenda e o painel dizem que é simulada.
+    Campo('refletividade', 'Refletividade máxima simulada', 'dBZ', 'max_dbz', False,
+          tuple((dbz, cor) for dbz, cor in radar.LEGENDA if dbz >= 20), nota='simulada pelo modelo: não é o radar'),
     Campo('chuva_1h', 'Chuva na última hora', 'mm', 'rainc+rainnc', False, (
         (0.5, '#c6dbef'), (1, '#9ecae1'), (2, '#6baed6'), (5, '#3182bd'), (10, '#08519c'),
         (20, '#756bb1'), (30, '#54278f'), (50, '#dd3497'))),
     Campo('cape', 'CAPE máximo', 'J/kg', 'mcape', False, (
         (250, '#ffffb2'), (500, '#fed976'), (1000, '#feb24c'), (1500, '#fd8d3c'), (2000, '#fc4e2a'),
         (3000, '#e31a1c'), (4000, '#b10026'))),
+    # Satélite simulado: a radiação que sai no topo da atmosfera. Topo de nuvem frio emite pouco:
+    # quanto menor, mais alto o topo (branco). Acima de 280 W/m², céu claro ou nuvem baixa: transparente.
+    Campo('onda_longa', 'Radiação de onda longa (satélite simulado)', 'W/m²', 'olr', False, (
+        (80, '#ffffff'), (120, '#e5e5e5'), (160, '#cccccc'), (200, '#a3a3a3'), (240, '#737373')),
+        teto=280, nota='quanto mais branco, mais frio (e mais alto) o topo da nuvem'),
+    # Frações de nuvem: o arquivo diz "%", mas os valores vão de 0 a 1 (conferido em 23/11).
+    Campo('nuvens_baixas', 'Nuvens baixas (fração)', '%', 'clflo', False, _TONS_NUVEM, fator=100),
+    Campo('nuvens_medias', 'Nuvens médias (fração)', '%', 'clfmi', False, _TONS_NUVEM, fator=100),
+    Campo('nuvens_altas', 'Nuvens altas (fração)', '%', 'clfhi', False, _TONS_NUVEM, fator=100),
+    Campo('vento_10m', 'Vento a 10 m', 'kt', 'ws10', False, (
+        (5, '#c7e9c0'), (10, '#74c476'), (15, '#31a354'), (20, '#fed976'), (25, '#fd8d3c'),
+        (30, '#e31a1c'), (40, '#800026')), fator=KT_POR_MS),
+    Campo('temperatura_2m', 'Temperatura a 2 m', '°C', 't2', False, _TONS_TEMPERATURA, deslocamento=-273.15),
+    Campo('camada_limite', 'Altura da camada limite', 'm', 'pblh', False, (
+        (250, '#edf8fb'), (500, '#bfd3e6'), (1000, '#9ebcda'), (1500, '#8c96c6'), (2000, '#8c6bb1'),
+        (3000, '#88419d'), (4000, '#6e016b'))),
     Campo('vento', 'Vento', 'kt', 'wspd', True, (
         (20, '#c7e9c0'), (40, '#74c476'), (60, '#31a354'), (80, '#fed976'), (100, '#fd8d3c'),
         (120, '#e31a1c'), (150, '#800026')), fator=KT_POR_MS),
     # De 5 em 5 °C entre −50 e +30: num mesmo nível a temperatura varia poucos graus (com faixas
     # de 10 °C, 500 hPa saía numa cor só). Fronteira azul/amarelo em 0 °C; 0 a −20 °C é a faixa do gelo.
-    Campo('temperatura', 'Temperatura', '°C', 'tc', True, (
-        (-90, '#2d004b'), (-60, '#3f007d'), (-50, '#54278f'), (-45, '#6a51a3'), (-40, '#807dba'),
-        (-35, '#9e9ac8'), (-30, '#08306b'),
-        (-25, '#08519c'), (-20, '#2171b5'), (-15, '#4292c6'), (-10, '#6baed6'), (-5, '#9ecae1'),
-        (0, '#fee391'), (5, '#fec44f'), (10, '#fe9929'), (15, '#ec7014'), (20, '#cc4c02'),
-        (25, '#993404'), (30, '#662506'))),
+    Campo('temperatura', 'Temperatura', '°C', 'tc', True, _TONS_TEMPERATURA),
     Campo('umidade', 'Umidade relativa', '%', 'rh', True, (
         (50, '#d9f0a3'), (60, '#addd8e'), (70, '#78c679'), (80, '#41ab5d'), (90, '#238443'),
         (95, '#005a32'))),
-    # Índices (ver DECISOES 2.7): limiares de partida, a calibrar com observações (PIREP).
-    # Ellrod & Knapp (1992): TI1 em 10⁻⁷ s⁻². Só no d1: o índice foi feito para grades grossas,
-    # e no d2 (5 km) a convecção resolvida pelo modelo o satura (24/11 18Z, 250 hPa: 15% da
-    # área do d2 acima de 12, contra 2% do d1; 20% desses pixels sob ≥ 30 dBZ simulados).
-    Campo('turbulencia', 'Turbulência (Ellrod TI1)', '×10⁻⁷ s⁻²', 'u+v+geopt', True, (
+    # Índices (ver DECISOES 2.7): limiares clássicos (Ellrod e Knapp, 1992), mantidos pelo
+    # meteorologista até haver referência melhor. Em 10⁻⁷ s⁻². No d2 (5 km) o índice sai mais
+    # forte e em área maior que no d1 — esperado, segundo o meteorologista.
+    # Onde a refletividade simulada é alta, a turbulência é convectiva, não de céu claro: vai
+    # para o campo seguinte, com outra cor e outra legenda (CONVECCAO_DBZ).
+    Campo('turbulencia', 'Turbulência em céu claro (Ellrod TI1)', '×10⁻⁷ s⁻²', 'u+v+geopt', True, (
         (4, '#fde047'), (8, '#f97316'), (12, '#dc2626')),
-        rotulos=('leve', 'moderada', 'forte'), experimental=True, so_externo=True),
+        rotulos=_NIVEIS_RISCO, experimental=True),
+    Campo('turbulencia_conv', 'Turbulência em convecção (Ellrod TI1)', '×10⁻⁷ s⁻²', 'u+v+geopt+max_dbz', True, (
+        (4, '#e9d5ff'), (8, '#c084fc'), (12, '#7e22ce')),
+        rotulos=_NIVEIS_RISCO, experimental=True, nota='onde a refletividade simulada é ≥ 30 dBZ'),
     # Água de nuvem líquida entre 0 e −20 °C (super-resfriada), em g/kg. Nos dados de
     # 24/11 18Z em 500 hPa: mediana 0,05, percentil 90 0,33, percentil 99 0,61 g/kg.
     Campo('gelo', 'Gelo (água super-resfriada)', 'g/kg', 'qcloud+tc', True, (
         (0.05, '#a5f3fc'), (0.2, '#22d3ee'), (0.5, '#0e7490')),
+        rotulos=('leve', 'moderado', 'forte'), experimental=True),
+    # Água de chuva (qrain) abaixo de 0 °C: gotas grandes super-resfriadas, o caso mais perigoso
+    # de gelo. À parte, com este nome, a pedido do meteorologista (2026-11-30). Em 500 hPa,
+    # 24/11 18Z, onde há: mediana 0,006, percentil 90 0,08, percentil 99 0,55 g/kg.
+    Campo('chuva_congelante', 'Risco de chuva congelante', 'g/kg', 'qrain+tc', True, (
+        (0.01, '#fbcfe8'), (0.1, '#f472b6'), (0.5, '#be185d')),
         rotulos=('leve', 'moderado', 'forte'), experimental=True),
 ]
 POR_CHAVE = {campo.chave: campo for campo in CAMPOS}
@@ -352,9 +413,12 @@ POR_CHAVE = {campo.chave: campo for campo in CAMPOS}
 GRAVIDADE = 9.80665             # m/s²: geopotencial (m²/s²) ÷ g = altura (m)
 _RAIO_TERRA_M = geo.RAIO_TERRA_KM * 1000
 GELO_T_MAX, GELO_T_MIN = 0.0, -20.0     # °C: a faixa da água super-resfriada que forma gelo
-# O TI1 é para turbulência em céu claro na alta troposfera; perto do chão, o cisalhamento vem
-# do atrito e do aquecimento, e o índice marca demais (24/11 18Z: 'moderada' em 900 hPa).
-TURBULENCIA_HPA_MAX = 500              # só de 500 hPa (FL180) para cima
+CHUVA_CONGELANTE_T_MAX = 0.0           # °C: chuva líquida a esta temperatura ou abaixo
+# O TI1 é para turbulência em céu claro na alta troposfera. Os níveis são os que a equipe de
+# meteorologia já usa na página dela (400, 250, 200 e 150 hPa = FL240, FL340, FL390, FL450).
+TURBULENCIA_NIVEIS_HPA = (400, 250, 200, 150)
+CONVECCAO_DBZ = 30                     # refletividade simulada a partir da qual a turbulência é convectiva
+ISOTERMAS_C = (0, -10)                 # as da sonda: o começo e o meio da faixa do gelo
 
 
 def ellrod_ti1(u: np.ndarray, v: np.ndarray, z: np.ndarray, passo_lon: float, passo_y: float,
@@ -403,6 +467,37 @@ def agua_super_resfriada(temperatura: np.ndarray, agua_nuvem: np.ndarray) -> np.
     return np.where(na_faixa, agua_nuvem * 1000, np.nan)
 
 
+def chuva_super_resfriada(temperatura: np.ndarray, agua_chuva: np.ndarray) -> np.ndarray:
+    """Água de chuva (g/kg) onde a temperatura é ≤ CHUVA_CONGELANTE_T_MAX; NaN acima.
+
+    Parâmetros:
+        temperatura: °C.
+        agua_chuva: razão de mistura da água de chuva (qrain), kg/kg.
+    """
+    with np.errstate(invalid='ignore'):
+        abaixo = temperatura <= CHUVA_CONGELANTE_T_MAX
+    return np.where(abaixo, agua_chuva * 1000, np.nan)
+
+
+def separar_conveccao(ti1: np.ndarray, refletividade: np.ndarray, convectiva: bool) -> np.ndarray:
+    """O TI1 só fora (convectiva=False) ou só dentro (True) da convecção; NaN no resto.
+
+    Parâmetros:
+        ti1: TI1 de Ellrod.
+        refletividade: refletividade máxima simulada (dBZ), a mesma forma.
+        convectiva: qual parte devolver.
+    """
+    with np.errstate(invalid='ignore'):
+        em_conveccao = refletividade >= CONVECCAO_DBZ
+    return np.where(em_conveccao == convectiva, ti1, np.nan)
+
+
+def texto_niveis_turbulencia() -> str:
+    """'FL240, FL340, FL390 e FL450': os níveis com turbulência, para os avisos da tela."""
+    nomes = [f'FL{vento.fl_da_pressao(hpa * 100):03d}' for hpa in TURBULENCIA_NIVEIS_HPA]
+    return ', '.join(nomes[:-1]) + ' e ' + nomes[-1]
+
+
 def categoria(campo: Campo, valor: float | None) -> str | None:
     """O rótulo da faixa do valor ('leve', 'moderada'...); None abaixo da primeira ou sem valor."""
     if valor is None or not math.isfinite(valor) or not campo.rotulos:
@@ -440,88 +535,42 @@ def ler_campo(caminho: Path, campo: Campo, horario: datetime, nivel_hpa: int | N
             raise Indisponivel(f'Modelo: {caminho.name} não tem o nível {nivel_hpa} hPa')
         nivel = info.niveis_hpa.index(nivel_hpa)
 
-    if campo.chave == 'turbulencia':
-        if nivel_hpa > TURBULENCIA_HPA_MAX:
-            raise Indisponivel(f'Turbulência (Ellrod): só de FL{vento.fl_da_pressao(TURBULENCIA_HPA_MAX * 100):03d} '
-                               f'({TURBULENCIA_HPA_MAX} hPa) para cima')
+    if campo.chave in ('turbulencia', 'turbulencia_conv'):
+        if nivel_hpa not in TURBULENCIA_NIVEIS_HPA:
+            raise Indisponivel(f'Turbulência (Ellrod): só em {texto_niveis_turbulencia()}')
         # Três níveis (o de baixo, o pedido e o de cima) para o cisalhamento vertical
         indices = sorted({max(nivel - 1, 0), nivel, min(nivel + 1, len(info.niveis_hpa) - 1)})
         u, v, z = (np.stack([_ler(caminho, variavel, passo, indice) for indice in indices])
                    for variavel in ('u', 'v', 'geopt'))
         grade = info.grade
         ti1 = ellrod_ti1(u, v, z / GRAVIDADE, grade.passo_lon, grade.passo_y, grade.centros_lat())
-        return ti1[indices.index(nivel)]
+        return separar_conveccao(ti1[indices.index(nivel)], _ler(caminho, 'max_dbz', passo, 0),
+                                 campo.chave == 'turbulencia_conv')
     if campo.chave == 'gelo':
         return agua_super_resfriada(_ler(caminho, 'tc', passo, nivel), _ler(caminho, 'qcloud', passo, nivel))
+    if campo.chave == 'chuva_congelante':
+        return chuva_super_resfriada(_ler(caminho, 'tc', passo, nivel), _ler(caminho, 'qrain', passo, nivel))
     if campo.chave == 'chuva_1h':
         if passo == 0:
             return np.full((info.grade.ny, info.grade.nx), np.nan, dtype=np.float32)
         agora = _ler(caminho, 'rainc', passo, 0) + _ler(caminho, 'rainnc', passo, 0)
         antes = _ler(caminho, 'rainc', passo - 1, 0) + _ler(caminho, 'rainnc', passo - 1, 0)
         return np.maximum(agora - antes, 0)   # arredondamentos podem dar -0,0001
-    return _ler(caminho, campo.variavel, passo, nivel) * np.float32(campo.fator)
+    valores = _ler(caminho, campo.variavel, passo, nivel) * np.float32(campo.fator) + np.float32(campo.deslocamento)
+    if campo.teto is not None:
+        valores[valores >= campo.teto] = np.nan
+    return valores
 
 
-def compor(grosso: np.ndarray, grade_grossa: Grade, fino: np.ndarray, grade_fina: Grade
-           ) -> tuple[np.ndarray, Grade]:
-    """Encaixa o domínio interno (fino) no externo (grosso), na resolução do fino.
-
-    O resultado cobre a área do grosso; onde o fino existe, vale o fino (inclusive os NaN dele:
-    um eco que só o d1 tem não aparece dentro do d2). Vizinho mais próximo, sem interpolar.
-
-    Parâmetros:
-        grosso, grade_grossa: o campo do domínio externo e a sua grade.
-        fino, grade_fina: o do domínio interno.
-
-    Retorna:
-        (campo composto, a grade dele).
-    """
-    # Número inteiro de células do fino, com o passo ajustado (diferença desprezível) para a
-    # grade cobrir exatamente a área do grosso: as bordas da imagem são sempre as do d1.
-    largura = grade_grossa.leste - grade_grossa.oeste
-    altura = grade_grossa.norte_y - grade_grossa.sul_y
-    nx = round(largura / grade_fina.passo_lon)
-    ny = round(altura / grade_fina.passo_y)
-    grade = Grade(grade_grossa.oeste, grade_grossa.norte_y, largura / nx, altura / ny, nx, ny)
-    centros_lon = grade.centros_lon()
-    centros_y = grade.centros_y()
-
-    colunas = np.clip(np.floor((centros_lon - grade_grossa.oeste) / grade_grossa.passo_lon).astype(int),
-                      0, grade_grossa.nx - 1)
-    linhas = np.clip(np.floor((grade_grossa.norte_y - centros_y) / grade_grossa.passo_y).astype(int),
-                     0, grade_grossa.ny - 1)
-    resultado = grosso[np.ix_(linhas, colunas)]
-
-    colunas_fino = np.floor((centros_lon - grade_fina.oeste) / grade_fina.passo_lon).astype(int)
-    linhas_fino = np.floor((grade_fina.norte_y - centros_y) / grade_fina.passo_y).astype(int)
-    dentro_col = (colunas_fino >= 0) & (colunas_fino < grade_fina.nx)
-    dentro_lin = (linhas_fino >= 0) & (linhas_fino < grade_fina.ny)
-    if dentro_col.any() and dentro_lin.any():
-        resultado[np.ix_(dentro_lin, dentro_col)] = fino[np.ix_(linhas_fino[dentro_lin], colunas_fino[dentro_col])]
-    return resultado, grade
-
-
-def campo_da_rodada(rodada: Rodada, campo: Campo, horario: datetime, nivel_hpa: int | None = None
-                    ) -> tuple[np.ndarray, Grade]:
-    """O campo de todos os domínios da rodada num só, na resolução do domínio mais fino.
-
-    Um domínio interno sem o horário pedido (previsão mais curta) é deixado de fora, e um
-    campo `so_externo` usa só o d1 (com as mesmas bordas: a imagem só tem menos pixels).
+def campo_do_dominio(rodada: Rodada, campo: Campo, horario: datetime, nivel_hpa: int | None = None,
+                     dominio: int = 1) -> tuple[np.ndarray, Grade]:
+    """O campo de um domínio da rodada e a grade dele.
 
     Exceções:
-        Indisponivel: o domínio externo não tem o campo.
+        Indisponivel: a rodada não tem o domínio, o horário, o nível ou o campo.
     """
-    externo = rodada.arquivos[0]
-    valores = ler_campo(externo, campo, horario, nivel_hpa)
-    grade = cabecalho(externo).grade
-    for interno in ([] if campo.so_externo else rodada.arquivos[1:]):
-        try:
-            valores_internos = ler_campo(interno, campo, horario, nivel_hpa)
-        except Indisponivel as erro:
-            log.info('%s', erro)
-            continue
-        valores, grade = compor(valores, grade, valores_internos, cabecalho(interno).grade)
-    return valores, grade
+    caminho = rodada.arquivo(dominio)
+    return ler_campo(caminho, campo, horario, nivel_hpa), cabecalho(caminho).grade
 
 
 def valor_no_ponto(valores: np.ndarray, grade: Grade, lat: float, lon: float) -> float | None:
@@ -570,34 +619,36 @@ def png(indices: np.ndarray, paleta: tuple[tuple[float, str], ...]) -> bytes:
 _IMAGENS: dict[tuple, bytes] = {}
 
 
-def imagem(rodada: Rodada, campo: Campo, horario: datetime, nivel_hpa: int | None = None) -> bytes:
-    """O PNG do campo (todos os domínios compostos), guardado em cache.
+def imagem(rodada: Rodada, campo: Campo, horario: datetime, nivel_hpa: int | None = None,
+           dominio: int = 1) -> bytes:
+    """O PNG do campo num domínio, guardado em cache.
 
-    A chave do cache inclui a data de modificação dos arquivos: uma rodada regravada é relida.
+    A chave do cache inclui a data de modificação do arquivo: uma rodada regravada é relida.
 
     Exceções:
-        Indisponivel: ver campo_da_rodada.
+        Indisponivel: ver campo_do_dominio.
     """
+    caminho = rodada.arquivo(dominio)
     try:
-        versao = tuple(caminho.stat().st_mtime_ns for caminho in rodada.arquivos)
+        versao = caminho.stat().st_mtime_ns
     except OSError as erro:
-        raise Indisponivel(f'Modelo: arquivos da rodada {rodada.nome} sumiram') from erro
-    chave = (rodada.nome, versao, campo.chave, horario, nivel_hpa if campo.por_nivel else None)
+        raise Indisponivel(f'Modelo: o arquivo {caminho.name} sumiu') from erro
+    chave = (rodada.nome, dominio, versao, campo.chave, horario, nivel_hpa if campo.por_nivel else None)
     if chave not in _IMAGENS:
-        valores, _ = campo_da_rodada(rodada, campo, horario, nivel_hpa)
+        valores, _ = campo_do_dominio(rodada, campo, horario, nivel_hpa, dominio)
         cache.guardar(_IMAGENS, chave, png(indices_de_cor(valores, campo.paleta), campo.paleta),
                       config.MODELO_CACHE_IMAGENS)
     return _IMAGENS[chave]
 
 
-def limites_da_rodada(rodada: Rodada) -> list[list[float]]:
-    """[[sul, oeste], [norte, leste]] da imagem composta (a área do domínio externo)."""
-    return cabecalho(rodada.arquivos[0]).grade.limites()
+def limites_da_rodada(rodada: Rodada, dominio: int = 1) -> list[list[float]]:
+    """[[sul, oeste], [norte, leste]] da imagem do domínio."""
+    return cabecalho(rodada.arquivo(dominio)).grade.limites()
 
 
-def horarios_da_rodada(rodada: Rodada) -> tuple[datetime, ...]:
-    """Os horários previstos da rodada (os do domínio externo)."""
-    return cabecalho(rodada.arquivos[0]).horarios
+def horarios_da_rodada(rodada: Rodada, dominio: int = 1) -> tuple[datetime, ...]:
+    """Os horários previstos do domínio (o d2 pode ir menos longe que o d1)."""
+    return cabecalho(rodada.arquivo(dominio)).horarios
 
 
 # ---------------------------------------------------------------------------
@@ -648,22 +699,22 @@ def _registro_velocity(valores: np.ndarray, numero: int, lat_inicial: float, lon
 _VENTOS: dict[tuple, list[dict]] = {}
 
 
-def vento_velocity(rodada: Rodada, horario: datetime, nivel_hpa: int) -> list[dict]:
+def vento_velocity(rodada: Rodada, horario: datetime, nivel_hpa: int, dominio: int = 1) -> list[dict]:
     """O vento do nível, [U, V] em m/s, no formato do leaflet-velocity, guardado em cache.
 
-    Só o domínio externo (d1), reamostrado em config.MODELO_VENTO_PASSO: as partículas são uma
-    visão geral, e a grade de 0,05° do d2 daria vários MB por horário. O valor exato num
-    ponto está na sonda (`perfil`, pelo d2).
+    O domínio escolhido, reamostrado em config.MODELO_VENTO_PASSO (ou no passo dele, se maior):
+    as partículas são uma visão geral, e a grade de 0,05° do d2 daria vários MB por horário. O
+    valor exato num ponto está na sonda (`perfil`).
 
     Exceções:
-        Indisponivel: nível ou horário fora do arquivo, arquivo ilegível.
+        Indisponivel: domínio, nível ou horário fora da rodada, arquivo ilegível.
     """
-    externo = rodada.arquivos[0]
+    externo = rodada.arquivo(dominio)
     try:
         versao = externo.stat().st_mtime_ns
     except OSError as erro:
         raise Indisponivel(f'Modelo: arquivo {externo.name} sumiu') from erro
-    chave = (rodada.nome, versao, horario, nivel_hpa)
+    chave = (rodada.nome, dominio, versao, horario, nivel_hpa)
     if chave not in _VENTOS:
         info = cabecalho(externo)
         if horario not in info.horarios:
@@ -689,7 +740,7 @@ def vento_velocity(rodada: Rodada, horario: datetime, nivel_hpa: int) -> list[di
 # ---------------------------------------------------------------------------
 
 PERFIL_TOPO_HPA = 100           # níveis acima deste ficam de fora (50 hPa vem vazio do modelo)
-_PERFIL_3D = ('tc', 'td', 'rh', 'u', 'v', 'qcloud')
+_PERFIL_3D = ('tc', 'td', 'rh', 'u', 'v', 'qcloud', 'qrain', 'geopt')
 _PERFIL_SUPERFICIE = ('mcape', 'max_dbz')
 
 
@@ -699,13 +750,17 @@ class NivelPerfil:
 
     Atributos:
         hpa: nível de pressão.
-        fl: nível de voo (atmosfera padrão; os do painel de vento nos níveis dele).
+        fl: nível de voo. É altitude-pressão (atmosfera padrão): o avião em FL180 voa sobre a
+            superfície de ~500 hPa em qualquer dia. O que muda com a temperatura é a altitude.
         temperatura, orvalho: °C.
         umidade: umidade relativa, %.
         direcao: de onde vem o vento, graus (1 a 360).
         velocidade_kt: velocidade do vento, kt.
-        turbulencia: TI1 de Ellrod no d1, 10⁻⁷ s⁻² (None sem valor).
+        turbulencia: TI1 de Ellrod no mesmo domínio do perfil, 10⁻⁷ s⁻² (None sem valor ou fora
+            de TURBULENCIA_NIVEIS_HPA).
         gelo: água super-resfriada, g/kg (None fora de 0 a −20 °C ou sem valor).
+        chuva_congelante: água de chuva abaixo de 0 °C, g/kg (None acima de 0 °C ou sem valor).
+        altitude_m: altitude prevista pelo modelo (geopotencial), m (None sem valor).
     """
     hpa: int
     fl: int
@@ -716,6 +771,8 @@ class NivelPerfil:
     velocidade_kt: int | None
     turbulencia: float | None = None
     gelo: float | None = None
+    chuva_congelante: float | None = None
+    altitude_m: float | None = None
 
 
 @dataclass(frozen=True)
@@ -725,7 +782,7 @@ class Perfil:
     Atributos:
         rodada: a rodada usada.
         horario: o horário previsto (UTC).
-        arquivo: o domínio usado (o mais fino que cobre o ponto).
+        arquivo: o arquivo do domínio usado (o mais fino que cobre o ponto).
         resolucao_km: largura de uma célula da grade nesse ponto, km.
         niveis: os níveis acima do terreno, de baixo para cima, até PERFIL_TOPO_HPA.
         cape: CAPE máximo, J/kg (None sem valor).
@@ -740,6 +797,16 @@ class Perfil:
     cape: float | None
     refletividade: float | None
     chuva_1h: float | None
+
+    @property
+    def dominio(self) -> int:
+        """O número do domínio usado (1 = d1, 2 = d2)."""
+        return numero_do_dominio(self.arquivo)
+
+    @property
+    def em_conveccao(self) -> bool:
+        """A refletividade simulada no ponto indica convecção (a turbulência ali é convectiva)."""
+        return self.refletividade is not None and self.refletividade >= CONVECCAO_DBZ
 
 
 def _numero(valor) -> float | None:
@@ -788,16 +855,15 @@ def _chuva_da_hora(valores: dict) -> float | None:
     return max(sum(agora) - sum(antes), 0.0)
 
 
-def _ti1_no_ponto(rodada: Rodada, horario: datetime, lat: float, lon: float) -> dict[int, float]:
-    """TI1 de Ellrod no ponto, nos níveis até TURBULENCIA_HPA_MAX, pelo d1 (como no mapa).
+def _ti1_no_ponto(externo: Path, horario: datetime, lat: float, lon: float) -> dict[int, float]:
+    """TI1 de Ellrod no ponto, nos TURBULENCIA_NIVEIS_HPA, pelo arquivo dado (o domínio do perfil).
 
     Lê só uma janela de 3×3 células em volta do ponto (a deformação precisa dos vizinhos), em
     todos os níveis, de u, v e geopotencial.
 
     Retorna:
-        nível (hPa) -> TI1 em 10⁻⁷ s⁻²; vazio se o ponto está fora do d1 ou falta o horário.
+        nível (hPa) -> TI1 em 10⁻⁷ s⁻²; vazio se o ponto está fora do domínio ou falta o horário.
     """
-    externo = rodada.arquivos[0]
     info = cabecalho(externo)
     indice = info.grade.indice(lat, lon)
     if indice is None or horario not in info.horarios:
@@ -822,7 +888,7 @@ def _ti1_no_ponto(rodada: Rodada, horario: datetime, lat: float, lon: float) -> 
     ti1 = ellrod_ti1(u, v, geopotencial / GRAVIDADE, grade.passo_lon, grade.passo_y, lats)
     no_ponto = ti1[:, linhas_grade.index(linha), coluna - inicio_c]
     return {hpa: float(valor) for hpa, valor in zip(info.niveis_hpa, no_ponto, strict=True)
-            if math.isfinite(valor) and hpa <= TURBULENCIA_HPA_MAX}
+            if math.isfinite(valor) and hpa in TURBULENCIA_NIVEIS_HPA}
 
 
 def _niveis_do_perfil(niveis_hpa: tuple[int, ...], valores: dict[str, np.ndarray],
@@ -848,9 +914,15 @@ def _niveis_do_perfil(niveis_hpa: tuple[int, ...], valores: dict[str, np.ndarray
         gelo = None
         if agua_nuvem is not None and GELO_T_MIN <= temperatura <= GELO_T_MAX:
             gelo = agua_nuvem * 1000
+        agua_chuva = _numero(valores['qrain'][indice])
+        chuva_congelante = None
+        if agua_chuva is not None and temperatura <= CHUVA_CONGELANTE_T_MAX:
+            chuva_congelante = agua_chuva * 1000
+        geopotencial = _numero(valores['geopt'][indice])
         resultado.append(NivelPerfil(hpa, vento.fl_da_pressao(hpa * 100), temperatura,
                                      _numero(valores['td'][indice]), _numero(valores['rh'][indice]),
-                                     direcao, velocidade, ti1.get(hpa), gelo))
+                                     direcao, velocidade, ti1.get(hpa), gelo, chuva_congelante,
+                                     None if geopotencial is None else geopotencial / GRAVIDADE))
     return tuple(resultado)
 
 
@@ -879,42 +951,55 @@ def perfil(rodada: Rodada, horario: datetime, lat: float, lon: float) -> Perfil 
         passo = info.horarios.index(horario)
         valores = _ler_ponto(caminho, passo, info.grade.ny - 1 - linha, coluna)
         resolucao_km = info.grade.passo_lon * geo.KM_POR_GRAU * math.cos(math.radians(lat))
-        niveis = _niveis_do_perfil(info.niveis_hpa, valores, _ti1_no_ponto(rodada, horario, lat, lon))
+        niveis = _niveis_do_perfil(info.niveis_hpa, valores, _ti1_no_ponto(caminho, horario, lat, lon))
         return Perfil(rodada, horario, caminho, resolucao_km, niveis,
                       _numero(valores['mcape']), _numero(valores['max_dbz']), _chuva_da_hora(valores))
-    if horario not in horarios_da_rodada(rodada):
+    if horario not in cabecalho(rodada.arquivos[0]).horarios:
         raise Indisponivel(f'Modelo: a rodada {rodada.nome} não tem o horário {horario:%d/%m %H}Z')
     return None
 
 
-def isoterma_zero(niveis: tuple[NivelPerfil, ...]) -> float | None:
-    """A pressão (hPa) onde a temperatura cruza 0 °C pela primeira vez, subindo a partir do chão.
+def isoterma(niveis: tuple[NivelPerfil, ...], graus: float = 0) -> tuple[float, float | None] | None:
+    """Onde a temperatura cruza `graus` pela primeira vez, subindo a partir do chão.
 
     Interpolada em ln(p) entre os dois níveis do cruzamento (a temperatura varia quase
-    linearmente com a altura, e a altura, com ln(p)).
+    linearmente com a altura, e a altura, com ln(p)); a altitude, linear em ln(p) também.
 
     Parâmetros:
         niveis: de baixo para cima (Perfil.niveis).
+        graus: a temperatura da isoterma, °C.
 
     Retorna:
-        A pressão; None se não há cruzamento (tudo acima ou tudo abaixo de 0 °C).
+        (pressão em hPa, altitude em m ou None sem geopotencial); None se não há cruzamento
+        (tudo acima ou tudo abaixo de `graus`).
     """
     for embaixo, em_cima in itertools.pairwise(niveis):
-        if embaixo.temperatura > 0 >= em_cima.temperatura:
-            fracao = embaixo.temperatura / (embaixo.temperatura - em_cima.temperatura)
+        if embaixo.temperatura > graus >= em_cima.temperatura:
+            fracao = (embaixo.temperatura - graus) / (embaixo.temperatura - em_cima.temperatura)
             ln_p = math.log(embaixo.hpa) + fracao * (math.log(em_cima.hpa) - math.log(embaixo.hpa))
-            return math.exp(ln_p)
+            altitude = None
+            if embaixo.altitude_m is not None and em_cima.altitude_m is not None:
+                altitude = embaixo.altitude_m + fracao * (em_cima.altitude_m - embaixo.altitude_m)
+            return math.exp(ln_p), altitude
     return None
 
 
-def texto_isoterma(niveis: tuple[NivelPerfil, ...]) -> str:
-    """A isoterma de 0 °C para a sonda: '~FL145 (590 hPa)', ou por que não há uma."""
+def texto_isoterma(niveis: tuple[NivelPerfil, ...], graus: float = 0) -> str:
+    """Uma isoterma para a sonda: 'FL145 (590 hPa) · altitude 4 520 m', ou por que não há uma.
+
+    O FL é altitude-pressão: sai direto da pressão, sem aproximação (só a interpolação entre
+    níveis). A altitude real vem do geopotencial do modelo e muda com a temperatura da coluna.
+    """
     if not niveis:
         return 'sem níveis'
-    hpa = isoterma_zero(niveis)
-    if hpa is not None:
-        return f'~FL{vento.fl_da_pressao(round(hpa * 100)):03d} ({hpa:.0f} hPa)'
-    if niveis[0].temperatura <= 0:
+    achado = isoterma(niveis, graus)
+    if achado is not None:
+        hpa, altitude = achado
+        texto = f'FL{vento.fl_da_pressao(round(hpa * 100)):03d} ({hpa:.0f} hPa)'
+        if altitude is not None:
+            texto += f' · altitude {altitude:,.0f} m'.replace(',', '\u202f')
+        return texto
+    if niveis[0].temperatura <= graus:
         return f'abaixo do primeiro nível ({niveis[0].hpa} hPa já com {niveis[0].temperatura:.0f} °C)'
     return 'acima de todos os níveis'
 
@@ -941,16 +1026,16 @@ def rotulo_horario(horario: datetime, inicio: datetime) -> str:
     return f'{horario:%d/%m %H}Z (+{horas} h)'
 
 
-def url_imagem(rodada: Rodada, campo: Campo, horario: datetime, fl: int) -> str:
+def url_imagem(rodada: Rodada, campo: Campo, horario: datetime, fl: int, dominio: int = 1) -> str:
     """O endereço da imagem na rota /modelo/imagem (o nível só nos campos por nível)."""
-    url = f'/modelo/imagem?r={rodada.nome}&c={campo.chave}&h={horario:%Y%m%d%H}'
+    url = f'/modelo/imagem?r={rodada.nome}&d={dominio}&c={campo.chave}&h={horario:%Y%m%d%H}'
     if campo.por_nivel:
         url += f'&n={nivel_do_fl(fl)}'
     return url
 
 
 def buscar_imagem(nome_rodada: str, chave: str, horario: str, nivel_hpa: int = 0,
-                  pasta: Path | None = None) -> tuple[int, bytes, str]:
+                  pasta: Path | None = None, dominio: int = 1) -> tuple[int, bytes, str]:
     """Responde ao pedido de imagem do navegador (rota /modelo/imagem).
 
     Parâmetros:
@@ -959,10 +1044,11 @@ def buscar_imagem(nome_rodada: str, chave: str, horario: str, nivel_hpa: int = 0
         horario: horário previsto, AAAAMMDDHH (UTC).
         nivel_hpa: nível de pressão, para os campos por nível.
         pasta: a pasta dos arquivos (None = config.MODELO_DIR).
+        dominio: 1 = d1, 2 = d2.
 
     Retorna:
-        (status HTTP, conteúdo, tipo): 200 com o PNG; 400 pedido malformado; 404 rodada, campo,
-        horário ou nível inexistente.
+        (status HTTP, conteúdo, tipo): 200 com o PNG; 400 pedido malformado; 404 rodada, domínio,
+        campo, horário ou nível inexistente.
     """
     campo = POR_CHAVE.get(chave)
     if campo is None:
@@ -975,6 +1061,6 @@ def buscar_imagem(nome_rodada: str, chave: str, horario: str, nivel_hpa: int = 0
     if rodada is None:
         return 404, b'rodada desconhecida', 'text/plain'
     try:
-        return 200, imagem(rodada, campo, instante, nivel_hpa), 'image/png'
+        return 200, imagem(rodada, campo, instante, nivel_hpa, dominio), 'image/png'
     except Indisponivel as erro:
         return 404, str(erro).encode(), 'text/plain'

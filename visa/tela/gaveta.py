@@ -345,7 +345,7 @@ class PainelSonda:
 
     @staticmethod
     def _modelo(resultado: sonda.Resultado) -> None:
-        """Seção Perfil previsto (WRF): rodada e horário, isoterma de 0 °C, superfície e os níveis."""
+        """Seção Perfil previsto (WRF): rodada e horário, isotermas, superfície e os níveis."""
         secao('Perfil previsto (WRF)', 'model_training')
         perfil = resultado.perfil
         if perfil is None:
@@ -353,14 +353,18 @@ class PainelSonda:
             return
         ui.label(f'rodada {perfil.rodada.inicio:%d/%m %H}Z · '
                  f'{modelo.rotulo_horario(perfil.horario, perfil.rodada.inicio)} · '
-                 f'grade de {perfil.resolucao_km:.0f} km').classes('legenda-texto')
-        ui.label(f'Isoterma de 0 °C: {modelo.texto_isoterma(perfil.niveis)}').classes('text-body2')
+                 f'd{perfil.dominio}, grade de {perfil.resolucao_km:.0f} km').classes('legenda-texto')
+        for graus in modelo.ISOTERMAS_C:
+            ui.label(f'Isoterma de {graus} °C: {modelo.texto_isoterma(perfil.niveis, graus)}').classes('text-body2')
         ui.label(PainelSonda._texto_superficie(perfil)).classes('legenda-texto')
         with ui.grid(columns=5).classes('w-full gap-x-2 gap-y-0 sonda-vento'):
-            for titulo in ('nível', 'T / Td °C', 'UR', 'vento', 'turb / gelo'):
+            for titulo in ('nível', 'T / Td °C', 'UR', 'vento', 'turb / gelo / ch.cong.'):
                 ui.label(titulo).classes('legenda-texto text-grey-6')
             for nivel in reversed(perfil.niveis):          # de cima para baixo, como o vento
-                ui.label(f'FL{nivel.fl:03d}').classes('legenda-texto').tooltip(f'{nivel.hpa} hPa')
+                dica = f'{nivel.hpa} hPa'
+                if nivel.altitude_m is not None:
+                    dica += f' · altitude prevista {nivel.altitude_m:,.0f} m'.replace(',', '\u202f')
+                ui.label(f'FL{nivel.fl:03d}').classes('legenda-texto').tooltip(dica)
                 orvalho = '—' if nivel.orvalho is None else f'{nivel.orvalho:.0f}'
                 ui.label(f'{nivel.temperatura:.0f} / {orvalho}').classes('legenda-texto')
                 ui.label('—' if nivel.umidade is None else f'{nivel.umidade:.0f}%').classes('legenda-texto')
@@ -368,18 +372,27 @@ class PainelSonda:
                     ui.label('—').classes('legenda-texto')
                 else:
                     ui.label(f'{nivel.direcao:03d}°/{nivel.velocidade_kt} kt').classes('legenda-texto')
-                PainelSonda._riscos(nivel)
-        ui.label(f'previsão do modelo, não observação · turbulência (Ellrod, de '
-                 f'{modelo.TURBULENCIA_HPA_MAX} hPa para cima) e gelo (água super-resfriada): '
-                 'experimentais, limiares não validados').classes('legenda-texto')
+                PainelSonda._riscos(nivel, perfil.em_conveccao)
+        conveccao = f'; aqui convectiva: refletividade simulada ≥ {modelo.CONVECCAO_DBZ} dBZ' if perfil.em_conveccao else ''
+        ui.label(f'previsão do modelo, não observação · FL = altitude-pressão (a altitude prevista '
+                 f'está na dica de cada nível) · turbulência (Ellrod, em {modelo.texto_niveis_turbulencia()}'
+                 f'{conveccao}), gelo (água super-resfriada) e chuva congelante: experimentais, '
+                 'limiares não validados').classes('legenda-texto')
 
     @staticmethod
-    def _riscos(nivel: modelo.NivelPerfil) -> None:
-        """Célula 'turb / gelo' de um nível: as categorias, na cor da legenda do mapa, e os valores no tooltip."""
+    def _riscos(nivel: modelo.NivelPerfil, em_conveccao: bool = False) -> None:
+        """Célula 'turb / gelo / ch.cong.' de um nível: as categorias e os valores no tooltip.
+
+        Parâmetros:
+            nivel: o nível do perfil.
+            em_conveccao: o ponto está sob convecção simulada (a turbulência é a convectiva).
+        """
         partes = []
         detalhes = []
-        for campo, valor in ((modelo.POR_CHAVE['turbulencia'], nivel.turbulencia),
-                             (modelo.POR_CHAVE['gelo'], nivel.gelo)):
+        turbulencia = modelo.POR_CHAVE['turbulencia_conv' if em_conveccao else 'turbulencia']
+        for campo, valor in ((turbulencia, nivel.turbulencia),
+                             (modelo.POR_CHAVE['gelo'], nivel.gelo),
+                             (modelo.POR_CHAVE['chuva_congelante'], nivel.chuva_congelante)):
             nome = modelo.categoria(campo, valor)
             partes.append(ABREVIA_CATEGORIA.get(nome, '—'))
             if valor is not None:

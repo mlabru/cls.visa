@@ -175,6 +175,16 @@ async def test_modelo_ligado_mostra_rodada_e_anda_no_horario(user: User, prefs, 
     await user.should_see('23/11 01Z (+1 h)', retries=20)
 
 
+async def test_modelo_troca_de_dominio(user: User, prefs, rodada, monkeypatch):
+    monkeypatch.setattr(config, 'MODELO_DIR', rodada)
+    prefs['modelo_ligado'] = True
+    prefs['modelo_dominio'] = 2
+    await abrir(user)
+    await user.should_see('WRF · Refletividade máxima simulada', retries=20)
+    await user.should_see('d2 · 23/11 02Z (+2 h)')
+    await user.should_see('simulada pelo modelo: não é o radar')
+
+
 async def test_modelo_sem_rodada_avisa(user: User, prefs):
     prefs['modelo_ligado'] = True
     await abrir(user)
@@ -190,6 +200,8 @@ async def test_sonda_mostra_o_perfil_do_modelo(user: User, rodada, monkeypatch):
     user.find(marker='impacto-SBXX').click()
     await user.should_see('Perfil previsto (WRF)', retries=20)
     await user.should_see('Isoterma de 0 °C: abaixo do primeiro nível (1000 hPa já com -20 °C)')
+    await user.should_see('Isoterma de -10 °C: abaixo do primeiro nível')
+    await user.should_see('d2, grade de 10 km')                 # a sonda usa o d2 onde ele existe
     await user.should_see('270°/19 kt')
 
 
@@ -210,5 +222,6 @@ async def test_sonda_mostra_turbulencia_e_gelo(user: User, rodada, monkeypatch):
     await abrir(user)
     user.find(marker='botao-fabia').click()
     user.find(marker='impacto-SBXX').click()
-    await user.should_see('turb / gelo', retries=20)
-    await user.should_see('— / mod')                     # sem turbulência; gelo moderado (0,3 g/kg a −20 °C)
+    await user.should_see('turb / gelo / ch.cong.', retries=20)
+    await user.should_see('— / mod / mod')               # sem turbulência; gelo 0,3 e chuva congelante 0,2 g/kg
+    await user.should_see('aqui convectiva')             # 50 dBZ simulados no d2

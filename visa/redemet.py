@@ -388,6 +388,10 @@ async def _consultar(caminho: str, validade_s: float, **parametros) -> dict:
                                       params={'api_key': config.REDEMET_API_KEY, **parametros})
         resposta.raise_for_status()
         corpo = resposta.json()
+    except httpx.HTTPStatusError as erro:
+        codigo = erro.response.status_code
+        motivo = 'limite de consultas da chave excedido' if codigo == 429 else f'HTTP {codigo}'
+        raise Indisponivel(f'API da REDEMET indisponível ({motivo})') from erro
     except (httpx.HTTPError, ValueError) as erro:
         raise Indisponivel(f'API da REDEMET indisponível ({type(erro).__name__})') from erro
     if not corpo.get('status'):

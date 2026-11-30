@@ -99,8 +99,8 @@ def redemet_raios(q: str) -> Response:
 
 
 @app.get('/modelo/imagem')
-def modelo_imagem(r: str, c: str, h: str, n: int = 0) -> Response:
-    """Um campo do modelo WRF (todos os domínios compostos) como imagem.
+def modelo_imagem(r: str, c: str, h: str, n: int = 0, d: int = 1) -> Response:
+    """Um campo de um domínio do modelo WRF como imagem.
 
     Os nomes curtos são os parâmetros da URL que o navegador pede: não renomear. Rota `def`:
     a leitura do netCDF e a imagem rodam numa thread.
@@ -110,8 +110,9 @@ def modelo_imagem(r: str, c: str, h: str, n: int = 0) -> Response:
         c: a chave do campo (modelo.POR_CHAVE).
         h: o horário previsto, AAAAMMDDHH (UTC).
         n: o nível de pressão em hPa (só nos campos por nível).
+        d: o domínio (1 = d1, 2 = d2).
     """
-    status, conteudo, tipo = modelo.buscar_imagem(r, c, h, n)
+    status, conteudo, tipo = modelo.buscar_imagem(r, c, h, n, dominio=d)
     cabecalhos = {'Cache-Control': 'max-age=600'} if status == 200 else {}   # uma rodada pode ser regravada
     return Response(conteudo, status_code=status, media_type=tipo, headers=cabecalhos)
 

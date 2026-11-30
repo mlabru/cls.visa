@@ -337,7 +337,7 @@ class PainelCamadas:
             camada.rotulo_aviso = ui.label()
 
     def _modelo(self) -> None:
-        """Cartão Modelo WRF: campo, vento em partículas, nível de voo, horário previsto e opacidade.
+        """Cartão Modelo WRF: domínio, campo, vento em partículas, nível de voo, horário previsto e opacidade.
 
         O nível só aparece quando é usado: campo por nível ou vento em partículas ligado.
         """
@@ -358,6 +358,8 @@ class PainelCamadas:
             await camada.desenhar_vento()
 
         with cartao('Modelo WRF', 'model_training', prefs, 'modelo_ligado', camada.aplicar):
+            ui.select(modelo.DOMINIOS, label='Domínio', on_change=camada.mudar_dominio) \
+                .bind_value(prefs, 'modelo_dominio').props('dense').classes('w-full').mark('modelo-dominio')
             ui.select(campos, label='Campo', on_change=mudou_campo) \
                 .bind_value(prefs, 'modelo_campo').props('dense').classes('w-full')
             ui.switch('Vento em partículas', on_change=mudou_vento) \
