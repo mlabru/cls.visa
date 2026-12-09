@@ -73,6 +73,24 @@ def _proxy() -> str:
     return ''
 
 
+def _contexto_tolerante() -> ssl.SSLContext:
+    """Contexto TLS sem o modo estrito que o Python 3.13 liga por padrão.
+
+    A inspeção TLS da rede do ICEA reassina os certificados com uma CA própria cujos certificados
+    não têm a extensão Authority Key Identifier. O modo estrito rejeita isso; os navegadores e o
+    OpenSSL aceitam. A cadeia continua sendo verificada contra as CAs instaladas na máquina.
+    """
+    contexto = ssl.create_default_context()
+    contexto.verify_flags &= ~ssl.VERIFY_X509_STRICT
+    return contexto
+
+
+def _emissor(conexao: ssl.SSLSocket) -> str:
+    """O nome (CN, ou O) de quem emitiu o certificado recebido."""
+    campos = dict(par for rdn in conexao.getpeercert().get('issuer', ()) for par in rdn)
+    return campos.get('commonName') or campos.get('organizationName', '?')
+
+
 def testar(servico: Servico) -> tuple[str, str]:
     """Testa um serviço por etapas.
 
@@ -84,6 +102,7 @@ def testar(servico: Servico) -> tuple[str, str]:
         endereco = socket.getaddrinfo(servico.host, servico.porta, type=socket.SOCK_STREAM)[0][4][0]
     except OSError as erro:
         return 'DNS falhou', str(erro)
+    contexto, aviso = None, ''      # contexto None: o padrão do urllib (estrito)
     if not _proxy():        # com proxy, a conexão direta pode ser bloqueada e o proxy ainda passar
         try:
             inicio = time.monotonic()
@@ -93,6 +112,17 @@ def testar(servico: Servico) -> tuple[str, str]:
                     try:
                         with ssl.create_default_context().wrap_socket(conexao, server_hostname=servico.host):
                             pass
+                    except ssl.SSLCertVerificationError as erro:
+                        if 'Authority Key Identifier' not in str(erro):
+                            return 'TLS falhou', f'{endereco}: {erro}'
+                        try:            # caso conhecido: inspeção TLS da rede (ver _contexto_tolerante)
+                            contexto = _contexto_tolerante()
+                            with socket.create_connection((endereco, servico.porta), timeout=TEMPO_S) as nova, \
+                                    contexto.wrap_socket(nova, server_hostname=servico.host) as tls:
+                                aviso = (f' · certificado reemitido por "{_emissor(tls)}" (inspeção TLS da rede;'
+                                         ' sem AKI: o Python 3.13 estrito rejeita, navegadores aceitam)')
+                        except (OSError, ssl.SSLError):
+                            return 'TLS falhou', f'{endereco}: {erro}'
                     except (OSError, ssl.SSLError) as erro:
                         return 'TLS falhou', f'{endereco}: {erro}'
         except OSError as erro:
@@ -101,7 +131,7 @@ def testar(servico: Servico) -> tuple[str, str]:
         tcp_ms = None
     pedido = urllib.request.Request(servico.url, headers={'User-Agent': 'cls-visa-verificador-de-rede'})
     try:
-        with urllib.request.urlopen(pedido, timeout=TEMPO_S) as resposta:
+        with urllib.request.urlopen(pedido, timeout=TEMPO_S, context=contexto) as resposta:
             codigo, servidor = resposta.status, resposta.headers.get('Server', '')
     except urllib.error.HTTPError as erro:       # respondeu com erro HTTP: a rede chega lá
         codigo, servidor = erro.code, erro.headers.get('Server', '')
@@ -112,6 +142,7 @@ def testar(servico: Servico) -> tuple[str, str]:
         detalhe += f' · {tcp_ms:.0f} ms'
     if 'cloudflare' in servidor.lower() and codigo == 403:
         detalhe += ' · Cloudflare barra programas (esperado; o navegador passa)'
+    detalhe += aviso
     return 'ALCANÇA', detalhe
 
 
