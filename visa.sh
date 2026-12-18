@@ -17,6 +17,7 @@
 #   testar      roda os testes (argumentos extras vão para o pytest)
 #   verificar   ruff + testes: rodar antes de cada commit
 #   avaliar     FAB.ia: acertos e alarmes falsos dos conflitos previstos [AAAA-MM-DD ...]
+#   espaco      baixa os GeoJSONs do espaço aéreo do DECEA (a cada AIRAC) [camadas ...]
 #   wrf         copia as rodadas mais novas do WRF do diretório remoto (VISA_WRF_ORIGEM, por SSH)
 #   rede        quais serviços externos esta máquina alcança (sem enviar credenciais)
 #   servico     serviço do systemd (usuário): reinicia sozinho se cair e ao ligar a máquina
@@ -168,7 +169,7 @@ estado() {
     fi
     echo "modelo WRF:    $(find "${VISA_MODELO_DIR:-data/netcdf}" -maxdepth 1 -name 'wrfd*_*.nc' 2>/dev/null | sed 's/.*_//;s/\.nc//' | sort -u | tr '\n' ' ' || true)"
     arquivos_espaco="$(find data/espaco -maxdepth 1 -name '*.geojson' 2>/dev/null | wc -l || true)"
-    echo "espaço aéreo:  $arquivos_espaco de 9 GeoJSONs em data/espaco/ (atualizar a cada AIRAC: data/espaco/LEIAME.md)"
+    echo "espaço aéreo:  $arquivos_espaco de 9 GeoJSONs em data/espaco/ (atualizar a cada AIRAC: ./visa.sh espaco)"
 }
 
 # log: mostra as últimas 50 linhas do log desta porta e continua acompanhando.
@@ -194,6 +195,9 @@ wrf() {
     "$PYTHON" visa/sincroniza_wrf.py 2>&1 | tee -a "$ARQUIVO_LOG_WRF"
     return "${PIPESTATUS[0]}"
 }
+
+# espaco: baixa os GeoJSONs do espaço aéreo (visa/baixa_espaco.py); argumentos = chaves das camadas.
+espaco() { exige_venv; "$PYTHON" visa/baixa_espaco.py "$@"; }
 
 # rede: testa DNS, TCP, TLS e HTTP de cada serviço externo; só a biblioteca padrão (roda sem .venv).
 rede() { if [[ -x "$PYTHON" ]]; then "$PYTHON" visa/rede.py; else python3 visa/rede.py; fi; }
@@ -285,7 +289,7 @@ ajuda() { sed -n '2,/^# A porta vem de/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\
 
 comando="${1:-ajuda}"; shift || true
 case "$comando" in
-    instalar|rodar|iniciar|parar|estado|log|testar|verificar|avaliar|wrf|rede|servico|ajuda) "$comando" "$@" ;;
+    instalar|rodar|iniciar|parar|estado|log|testar|verificar|avaliar|espaco|wrf|rede|servico|ajuda) "$comando" "$@" ;;
     reiniciar) parar; iniciar ;;
     -h|--help) ajuda ;;
     *) ajuda; erro "comando desconhecido: $comando" ;;

@@ -27,7 +27,7 @@ Em segundo plano, o servidor roda as tarefas periódicas: uma conexão única co
   - `main.py`: o servidor, as rotas HTTP (proxy do radar, imagens da REDEMET e do WRF, GeoJSON do espaço aéreo) e as tarefas de fundo
   - fontes de dados (rede, sem tela): `redemet.py`, `radar.py`, `severo.py`, `raios.py`, `wifs.py`, `vento.py`, `aeronaves.py`, `aerodromos.py`, `rotas.py`, `espaco.py`, `modelo.py` (WRF, sem rede)
   - cálculo (sem tela): `impacto.py`, `previsao.py` (FAB.ia; também o relatório de avaliação), `sonda.py`, `animacao.py`, `saude.py`, `modos.py`, `desenho.py`
-  - infraestrutura: `config.py` (endereços, parâmetros, `.env`), `cache.py`, `datas.py`, `geo.py`, `preferencias.py`, `sincroniza_wrf.py` (cópia do WRF), `rede.py` (verificador de rede, só biblioteca padrão)
+  - infraestrutura: `config.py` (endereços, parâmetros, `.env`), `cache.py`, `datas.py`, `geo.py`, `preferencias.py`, `sincroniza_wrf.py` (cópia do WRF), `baixa_espaco.py` (GeoJSONs do AIRAC), `rede.py` (verificador de rede, só biblioteca padrão)
   - tela: `interface.py` (monta a página), `camadas/` (uma classe por camada do mapa), `tela/` (uma classe por área da tela)
 - `static/` - o JS e o CSS indispensáveis, servidos em `/static` (`aeronaves.js`, `camadas.js`, os `.css` e o plugin leaflet-velocity em `vendor/`)
 - `test/` - testes (pytest); nenhum acessa a rede, `test_tela.py` monta a página sem navegador
@@ -59,7 +59,7 @@ Rede: a API da REDEMET e o Pusher/ciop-tracker do DECEA pela internet; o GeoServ
 
 2. Copie `.env.exemplo` para `.env` e preencha: `VISA_SEGREDO_SESSAO`, `VISA_REDEMET_API_KEY`, `VISA_PUSHER_CHAVE`, `VISA_TRACKER_TOKEN`, `VISA_GEOSERVER_WMS`. Opcionais: `VISA_PORTA` (padrão 8090), `VISA_WRF_ORIGEM`/`VISA_WRF_MANTER` (cópia do WRF), `VISA_VENTO_DIR`, `VISA_MODELO_DIR`, `VISA_MAPA_FUNDO_URL`.
 
-3. Baixe os GeoJSONs do espaço aéreo para `data/espaco/` (`data/espaco/LEIAME.md`). Sem eles, as camadas vêm como imagem direto do GeoServer do DECEA.
+3. Baixe os GeoJSONs do espaço aéreo para `data/espaco/`: `./visa.sh espaco` (se o Cloudflare bloquear, `data/espaco/LEIAME.md`). Sem eles, as camadas vêm como imagem direto do GeoServer do DECEA.
 
 4. Rode:
 
